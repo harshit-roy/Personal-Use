@@ -1,0 +1,20 @@
+In our Evolve UI Pipeline Manager (/Pipelines) — Blazor frontend + matching .NET API service — add responsive inline error visibility for failed Databricks jobs (including "Success with failures").
+
+Requirements:
+1. .NET API:
+   - Add an endpoint (e.g., GET /api/pipelines/{jobId}/last-error) that fetches the latest failed run details.
+   - First call Databricks GET /api/2.1/jobs/runs/get for the failed job run_id to find any failed task-level run_id(s), then call GET /api/2.1/jobs/runs/get-output on those task run_id(s) so multi-task jobs work properly.
+   - Extract: failed task name(s), timestamp, error message, error_trace (if present), and a simple rule-based category badge (Package/Library, Schema/Data, Auth/Token, Cluster/Infra, Code Error, or Unknown).
+   - Cache the error response by (jobId, runId) so repeated clicks/refreshes don't hit Databricks HTTP 429 rate limits.
+   - Handle gracefully if a run has no traceback or the API returns an error (return a clean inline message, no uncaught exceptions).
+
+2. Blazor UI (/Pipelines):
+   - No popups, modals, or toasts. Keep everything inline to match the existing page style.
+   - On any row whose latest run failed (or "Success with failures") — or when a user clicks its red cross / a "View error" toggle — expand a responsive inline drawer/panel directly beneath that row.
+   - Show:
+     * Category badge (e.g., Package/Library)
+     * Failed task name & timestamp
+     * Short readable error summary (1–2 lines)
+     * Collapsible raw traceback/stderr block with a "Copy error" button
+     * Loading skeleton/spinner inline while fetching
+   - Ensure the layout stays clean and scrollable on smaller screens / VDI resolutions.
