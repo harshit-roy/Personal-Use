@@ -1,41 +1,19 @@
-Create a crisp, executive-ready 2-slide PowerPoint presentation (PPTX or HTML/reveal deck — whichever we can easily export to .pptx) summarizing our Evolve UI Pipeline Manager (/Pipelines) and its next-phase cost-saving roadmap. Keep the text scannable, business-focused, and visual — no dense paragraphs.
+In our Evolve UI Pipeline Manager (/Pipelines) — Blazor frontend — apply these targeted UI polish improvements without changing any existing backend behavior or introducing popups/modals:
 
-Use the following structure and content:
+1. Human-Readable Cron Schedules:
+   - In the "Trigger details" column, convert raw Quartz/Databricks cron expressions (like "0 0,30 10,11,12 * * ? *") into plain English (e.g., "Every 30 min, 10 AM – 12 PM ET"). Keep the raw cron expression in a hover tooltip (`title` attribute) so engineers can still inspect it.
 
-=== SLIDE 1: What We Built — Evolve UI Pipeline Manager & Immediate Impact ===
-Headline: Unified Databricks Control & Cost Protection Inside Evolve UI
+2. Surface Failed Runs First & Highlight Them:
+   - Sort jobs so any job with a failed latest run (including "Succeeded with failures") floats to the top, or add a small "Failed first" toggle beside the filter box. Keep alphabetical (A–Z) sorting inside each group.
+   - Give failed rows a subtle left red border highlight so they stand out when scanning the table.
 
-Include these key sections:
-1. Project-Focused Single View (Eliminates Search Chaos):
-   - In Databricks, all teams' pipelines are mixed together — finding Evolve jobs required manual searching across environments.
-   - Our UI automatically filters and groups only Evolve jobs (JOBTYPE: EVOLVE) for the current environment in one clean dashboard, with stat tiles (All, Active, Paused, Last run failed) and instant search.
-2. Self-Service & Bulk Actions (Huge Time Savings):
-   - Before: Admins had to open every single job one by one in Databricks to enable, pause, or trigger runs.
-   - After: Business users can run pipelines directly from Evolve UI (no Databricks login needed). Admins can use Select-All checkboxes to bulk Enable/Pause or Run multiple pipelines in one click, processed with inline progress.
-3. Auto-Pause on Failure (Major Cluster Cost Protection):
-   - Per-job Auto-Pause switch backed by a background service.
-   - The moment an active pipeline fails (including "Success with failures"), it is automatically paused to stop repeated failed runs from burning Databricks cluster compute costs.
-4. Before vs. After Impact Comparison (Visual table/cards):
-   - Cost Impact: Without Auto-Pause, failing jobs keep triggering and piling up idle/wasted cluster charges. With Auto-Pause, billing stops immediately on first failure.
-   - Effort: Individual job clicking & searching in Databricks vs. One-click bulk control & filtering in Evolve UI.
-   - Access: Databricks-only (engineering bottleneck) vs. Safe self-service for business users via UI.
+3. Make Auto-Paused Status Pop:
+   - On rows showing "Auto-paused after failure on <timestamp>", style that sub-line in a subtle amber/warning color with slightly bolder timestamp text so it's immediately visible during demos.
 
-=== SLIDE 2: Cost-Optimization Roadmap & Upcoming AI Features ===
-Headline: Eliminating Wasted Compute — Event-Driven Triggers & AI Diagnostics
+4. Add "Copy Summary" Button Inside the Inline Error Drawer:
+   - Right beside the existing "Copy error" button, add a "Copy summary" button that copies a clean one-line defect snippet to clipboard:
+     "<JobName> | <Env> | <TaskName> | <Category> | <Timestamp> | <ShortErrorMessage>"
+   - Show brief inline confirmation text (e.g., "Copied") on the button itself for ~2 seconds — no toasts.
 
-Include these 3 pillars + clear "Current vs. Proposed" cost-saving comparison:
-1. UI Event-Driven Triggering (Stop Blind Polling):
-   - Problem: Many UI-related pipelines run on a blind 30–60 min schedule because Evolve UI and Databricks aren't connected — starting clusters just to check "did anything happen?" and closing.
-   - Solution: Trigger the specific Databricks pipeline directly from Evolve UI only when the actual business event occurs. Eliminates empty cluster spin-ups completely.
-2. Centralized File-Watcher Dispatcher (Stop Per-Pipeline File Polling):
-   - Problem: Multiple file-processing pipelines each run every 30 minutes solely to check if business users dropped a file in their path.
-   - Solution: Replace individual schedules with ONE lightweight watcher pipeline that checks all paths and calls our Databricks API to trigger only the specific pipeline whose file has arrived. Massive reduction in cluster DBU waste.
-3. In Progress (Next Phase Enhancements):
-   - Responsive Inline Error Visibility: Show exact failing task, timestamp, category badge, and traceback right inside the Evolve UI row.
-   - AI Package Issue Triage & Guardrailed Auto-Upgrade: Detect Databricks package/library version failures using AI and suggest/apply safe fixes.
-   - Hardening: Server-side Admin role enforcement and persistent DB storage for pause/auto-pause states.
-
-Design & AI Polish:
-- Use a clean, modern enterprise layout (clear visual hierarchy, icons, Before vs. After comparison table on Slide 1, and a simple cost-savings architecture flow/cards on Slide 2).
-- Add a small illustrative "Cluster Cost Waste Reduction" callout comparing scheduled polling/unpaused retries vs. Auto-Pause + Event-Driven triggers (mark any percentage/dollar estimates clearly as illustrative unless pulling actual DBU metrics).
-- Feel free as an AI assistant to add any concise supporting points, metrics placeholders, or visual labels that make these 2 slides more persuasive for senior leadership.
+5. Consistent Padding & Responsive Wrapping:
+   - Ensure the expanded inline error drawer has consistent padding, clean word-wrapping for long URLs/package errors, and stays neatly scrollable inside smaller VDI screens.
