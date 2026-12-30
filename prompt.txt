@@ -1,19 +1,38 @@
-In our Evolve UI Pipeline Manager (/Pipelines) — Blazor frontend — apply these targeted UI polish improvements without changing any existing backend behavior or introducing popups/modals:
+In our Evolve UI Pipeline Manager (/Pipelines) — Blazor frontend + matching .NET API service — implement an on-demand "Diagnose with AI" feature inside the expanded inline error drawer (next to "Copy error" and "Copy summary").
 
-1. Human-Readable Cron Schedules:
-   - In the "Trigger details" column, convert raw Quartz/Databricks cron expressions (like "0 0,30 10,11,12 * * ? *") into plain English (e.g., "Every 30 min, 10 AM – 12 PM ET"). Keep the raw cron expression in a hover tooltip (`title` attribute) so engineers can still inspect it.
+IMPORTANT CONSTRAINT:
+We do NOT have an LLM API key yet. For now, the .NET API must invoke the local Claude Code CLI (`claude --print --output-format json`) installed and signed in on this VDI machine. Structure it behind an interface (e.g., `IAiErrorDiagnoser`) with a config flag (`AiDiagnosis:Provider` = `"ClaudeCli"` | `"HttpApi"`) so we can later drop in an API key implementation without changing the controller or Blazor UI.
 
-2. Surface Failed Runs First & Highlight Them:
-   - Sort jobs so any job with a failed latest run (including "Succeeded with failures") floats to the top, or add a small "Failed first" toggle beside the filter box. Keep alphabetical (A–Z) sorting inside each group.
-   - Give failed rows a subtle left red border highlight so they stand out when scanning the table.
+Requirements:
 
-3. Make Auto-Paused Status Pop:
-   - On rows showing "Auto-paused after failure on <timestamp>", style that sub-line in a subtle amber/warning color with slightly bolder timestamp text so it's immediately visible during demos.
+1. .NET API:
+   - Create `IAiErrorDiagnoser` returning a structured `ErrorDiagnosisResult` DTO.
+   - Implement `ClaudeCliErrorDiagnoser`:
+     * Runs `claude --print --output-format json` (non-interactive headless mode) via `System.Diagnostics.Process` with stdin piped from the constructed prompt (do NOT pass huge multi-line error traces as raw CLI arguments to avoid Windows escaping/length limits).
+     * Keep it read-only/safe: disallow tool execution/file edits (e.g., pass `--permission-mode plan` or disallow shell/bash tools if supported by the installed CLI version — verify with `claude --help` first).
+     * Enforce a reasonable timeout (e.g., 45–60 seconds) and kill the process cleanly if it times out.
+     * Parse the outer CLI JSON response (`result` field), strip any markdown code fences if present, and deserialize the inner JSON into `ErrorDiagnosisResult`:
+       {
+         "refinedCategory": "Package/Library | Repo Auth/Access | API/Endpoint (4xx/5xx) | Data/Schema | Cluster/Infra | Code Error | Unknown",
+         "rootCauseSummary": "1-2 line plain-English explanation of what actually broke",
+         "recommendedAction": "Concrete next step for the engineer (distinguish between a package version issue vs. private PyPI/repo auth failure vs. upstream 404/500 API error)",
+         "isPackageVersionIssue": true | false,
+         "packageName": "string or null",
+         "suggestedActionType": "Version Pin/Upgrade | Check Repo Access/Token | Check Upstream Service | Fix Code/Config | Manual Review",
+         "confidence": "High | Medium | Low"
+       }
+     * Add a stub `HttpApiErrorDiagnoser` (not active unless configured) with a clear comment showing where the API key/endpoint will plug in later.
+   - Add `POST /api/pipelines/{jobId}/diagnose-error` accepting:
+     { "runId": "...", "taskName": "...", "category": "...", "errorMessage": "...", "errorTrace": "..." }
+   - Cache the diagnosis by `(jobId, runId)` in memory/DB so repeated clicks don't re-invoke the Claude CLI.
+   - Return a clean inline fallback error if `claude` is not on PATH, times out, or returns unparseable output — no unhandled exceptions.
 
-4. Add "Copy Summary" Button Inside the Inline Error Drawer:
-   - Right beside the existing "Copy error" button, add a "Copy summary" button that copies a clean one-line defect snippet to clipboard:
-     "<JobName> | <Env> | <TaskName> | <Category> | <Timestamp> | <ShortErrorMessage>"
-   - Show brief inline confirmation text (e.g., "Copied") on the button itself for ~2 seconds — no toasts.
-
-5. Consistent Padding & Responsive Wrapping:
-   - Ensure the expanded inline error drawer has consistent padding, clean word-wrapping for long URLs/package errors, and stays neatly scrollable inside smaller VDI screens.
+2. Blazor UI (inside the inline error drawer):
+   - Add a "Diagnose with AI" button inside the drawer actions bar (next to "Copy error" / "Copy summary").
+   - When clicked, show an inline loading state ("Analyzing error...") and render a clean "AI Diagnosis" card directly inside the drawer containing:
+     * Refined category badge + Confidence pill (High / Medium / Low)
+     * Root Cause Summary (1–2 lines)
+     * Recommended Action (callout box)
+     * If `isPackageVersionIssue` is true, highlight `packageName` and `suggestedActionType`
+     * A small "Copy AI Summary" button
+   - Keep it completely inline with zero popups, modals, or toasts, matching the existing Humana Evolve theme.
