@@ -1,39 +1,56 @@
-In our Evolve UI Pipeline Manager (/Pipelines) — .NET API + Blazor frontend — upgrade the existing "AI Diagnosis" feature inside the expanded inline error drawer so that instead of only giving a high-level summary, it locates the exact failing file/line from the Databricks repo/notebook and proposes an exact code/config diff (patch) to fix it.
+Act as a Principal UI/UX Designer and Senior Blazor/.NET Frontend Engineer. Redesign our Humana Evolve Pipeline Manager (`/Pipelines`) into a clean, uncluttered, production-ready enterprise dashboard.
 
-Keep our existing `IAiErrorDiagnoser` interface using the local `claude --print --output-format json` CLI (no API key yet). Keep everything inline — no popups, modals, or toasts.
+There is NO external Figma file for this page — design directly from the approved team/manager requirements below and our existing Humana Evolve visual language (olive/forest green `#4B6B28` / `#5C822E`, crisp neutral surfaces, subtle borders, amber warnings, restrained crimson errors). Keep all existing functionality, API contracts, inline-only interactions (no popups, modals, or toasts), and our local `ClaudeCliErrorDiagnoser` integration.
 
-Requirements:
+First, inspect the existing Blazor Razor component(s), scoped CSS, and reusable CSS/grid/dropdown files in this VS Code workspace so every component aligns with the codebase.
 
-1. .NET API — Pull Code Context + Generate Exact Patch:
-   - Extend `POST /api/pipelines/{jobId}/diagnose-error` to:
-     a. Inspect the Databricks error traceback / task definition to extract:
-        * The failing notebook/script path (from the job task's `notebook_task.notebook_path` or `spark_python_task.python_file` via `GET /api/2.1/jobs/get`)
-        * The failing line number(s) from the stack trace (if present)
-        * The current job libraries / cluster init scripts (if it's a Package/Library or Repo Auth error)
-     b. Read the relevant code snippet around the failing line (from the local Databricks repo checkout/path if available in the VDI, or via Databricks Workspace Export API `GET /api/2.0/workspace/export` for notebooks/files).
-     c. Pass the error + traceback + exact code snippet/library config into `ClaudeCliErrorDiagnoser` with a strict JSON output schema:
-        {
-          "refinedCategory": "Package/Library | Repo Auth/Access | API/Endpoint (4xx/5xx) | Data/Schema | Cluster/Infra | Code Error | Unknown",
-          "rootCauseSummary": "1-2 line plain-English explanation",
-          "targetFile": "exact file/notebook path or 'Job Libraries / Cluster Config' (null if unknown)",
-          "lineNumber": "e.g., '42' or '38-45' (null if not line-specific)",
-          "fixType": "CodePatch | LibraryUpdate | ConfigChange | ExternalAccessRequired",
-          "originalSnippet": "exact current line(s) of code/config (null if external access issue)",
-          "suggestedFixSnippet": "exact replacement line(s) or pip/init-script fix",
-          "canAutoApply": true | false,
-          "confidence": "High | Medium | Low"
-        }
-   - Add a second endpoint `POST /api/pipelines/{jobId}/apply-fix` (only for `fixType == "LibraryUpdate"` or safe local file patches when `canAutoApply == true`):
-     * If `LibraryUpdate`: update the job's library spec in Databricks via `jobs/update` (or dry-run return the exact JSON payload if write permissions aren't enabled yet).
-     * Never silently mutate external access/credentials — for `ExternalAccessRequired` (like JFrog 403/repo auth), output the exact `pip` / init-script / config check needed.
-   - Cache by `(jobId, runId)`.
+=== 1. COLUMN & LAYOUT REDESIGN (SAVE HORIZONTAL SPACE) ===
+Every data point currently shown on the page is required by the team and manager — do NOT remove any information. Instead, reorganize it with stronger visual hierarchy:
 
-2. Blazor UI (inside the AI Diagnosis card in the inline error drawer):
-   - Display a compact **"Fix Location"** strip: `Target File` + `Line #` badge (e.g., `evolve_claim_search.py : Line 42`).
-   - Render a clean side-by-side or stacked **Diff View** inside the card:
-     * Red `-` lines: `originalSnippet`
-     * Green `+` lines: `suggestedFixSnippet`
-   - Action buttons:
-     * **`Copy Patch`** (copies the exact suggested fix snippet)
-     * **`Apply Fix & Re-run`** (shown only when `canAutoApply == true`; runs a dry-run preview or calls `/apply-fix` and shows inline status).
-   - Keep the existing `Copy AI summary` button and Humana Evolve styling.
+- **Merge `Name` and `ID` into ONE stacked column ("Pipeline"):**
+  * Top line: Pipeline Name (semibold, crisp dark text, clickable link to open the job in Databricks; never aggressively truncated at 1366px+).
+  * Bottom line: `ID: <jobId>` in smaller muted monospace text (`11px–12px`, subtle copy-on-click icon or hover tooltip).
+  * This frees up substantial horizontal width so all remaining columns breathe cleanly without horizontal scrolling.
+
+- **Clean Column Order:**
+  1. Checkbox (row selection + header Select-All)
+  2. **Pipeline** (Name stacked over smaller Job ID)
+  3. **Trigger / Schedule** (Status pill `Paused`/`Active` + human-readable schedule like `Every 10 min ET` with raw cron on hover tooltip; if auto-paused, show compact amber warning sub-line: `Auto-paused · 12/31/2026 02:52 AM`)
+  4. **Last Run** (Timestamp + compact status & duration, e.g., `Today 02:49 AM` stacked over `Failed · 3m` or `Succeeded · 1h 13m`)
+  5. **Recent Runs** (Last 5 run icons — green checks / red crosses — with tooltip showing run timestamp & duration; clicking opens that run in Databricks)
+  6. **Auto-Pause** (Clean toggle switch centered vertically)
+  7. **Actions** (Compact right-aligned group: `Error` toggle when failed, `Run`, and `Resume`/`Pause`)
+
+- **Row Accent Hierarchy:**
+  * Add a subtle 3px left border on rows whose latest run failed (`#DC2626`) and amber (`#D97706`) on rows that were auto-paused, keeping the rest of the row background crisp and neutral.
+
+=== 2. TIGHTEN HEADER & TOOLBAR (MORE ABOVE THE FOLD) ===
+- Combine the page title (`Pipeline Manager` + `DEV` badge + `Updated <time>` + `Refresh`) cleanly in one compact header row.
+- Keep the 4 clickable **KPI Stat Tiles** (`All`, `Active`, `Paused`, `Last run failed`) sleek and uniform in height, with clear active/selected border states when filtering.
+- Separate **Table Controls** into one balanced toolbar row:
+  * Left: Contextual Bulk Actions (`Run selected`, `Resume/Pause selected`, `Auto-pause on`) — visually quiet/muted when 0 selected, prominently highlighted when 1+ rows are checked with exact counts.
+  * Right: `Failed first` checkbox toggle + clean `Filter by name or ID` search input.
+
+=== 3. ERROR DRAWER & AI DIAGNOSIS CARD (CLEAN, NO OVERFLOW) ===
+When a user expands `Error` on a failed row, render a well-structured inline panel beneath that row with generous padding and **zero horizontal scrollbars** (`white-space: pre-wrap; word-break: break-word;`):
+
+- **Section A — Failure Details:**
+  * Top metadata bar: Category pill (`Package/Library`), run outcome (`Succeeded with failures`), timestamp, Run ID, `Open run in Databricks ↗` link, and close `×` button.
+  * Failed task chip (`hernandez_data_load_task · Failed · 12/31/2026 02:52 AM`).
+  * Readable error summary + cleanly padded scrollable raw traceback box.
+  * Right-aligned action strip: `Diagnose with AI`, `Copy summary`, `Copy error`.
+
+- **Section B — AI Diagnosis Card (shown after diagnosis):**
+  * Header: Sparkle icon + `AI Diagnosis`, refined category pill (`Repo Auth/Access`), confidence badge (`High confidence`), and data-source label (`code read from Databricks workspace`).
+  * **Fix Location strip:** Target file/line or `Job Libraries / Cluster Config` + status pill (`Access needed` / `Patch ready`).
+  * Clear stacked sub-blocks:
+    - `ROOT CAUSE` — 1–2 plain-English sentences.
+    - `CHECKS TO RUN` — clean wrapped numbered list (fix the current horizontal scrollbar inside this block).
+    - `RECOMMENDED ACTION` — highlighted callout box with left accent border and action badge (`Check Repo Access/Token`).
+    - If a code/config patch is present, render a crisp **Diff View** (red `-` / green `+` lines).
+  * Footer: Muted disclaimer (`Generated by AI from masked error text. Check before acting.`) on the left; `Copy patch`, `Copy AI summary`, `Hide AI diagnosis` on the right.
+
+=== 4. STATES, RESPONSIVENESS & POLISH ===
+- Include clean inline states for: loading skeletons, empty search/filter results with a `Clear filters` button, HTTP 429 rate-limit notice, and inline button confirmation (`Copied!`, `Running...`).
+- Ensure the layout renders cleanly at **1366×768** (standard VDI laptop screen) with WCAG AA contrast and zero new third-party CSS frameworks.
+- Keep edits focused and summarize the exact UI/CSS changes made.
