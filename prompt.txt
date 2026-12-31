@@ -1,38 +1,39 @@
-In our Evolve UI Pipeline Manager (/Pipelines) — Blazor frontend + matching .NET API service — implement an on-demand "Diagnose with AI" feature inside the expanded inline error drawer (next to "Copy error" and "Copy summary").
+In our Evolve UI Pipeline Manager (/Pipelines) — .NET API + Blazor frontend — upgrade the existing "AI Diagnosis" feature inside the expanded inline error drawer so that instead of only giving a high-level summary, it locates the exact failing file/line from the Databricks repo/notebook and proposes an exact code/config diff (patch) to fix it.
 
-IMPORTANT CONSTRAINT:
-We do NOT have an LLM API key yet. For now, the .NET API must invoke the local Claude Code CLI (`claude --print --output-format json`) installed and signed in on this VDI machine. Structure it behind an interface (e.g., `IAiErrorDiagnoser`) with a config flag (`AiDiagnosis:Provider` = `"ClaudeCli"` | `"HttpApi"`) so we can later drop in an API key implementation without changing the controller or Blazor UI.
+Keep our existing `IAiErrorDiagnoser` interface using the local `claude --print --output-format json` CLI (no API key yet). Keep everything inline — no popups, modals, or toasts.
 
 Requirements:
 
-1. .NET API:
-   - Create `IAiErrorDiagnoser` returning a structured `ErrorDiagnosisResult` DTO.
-   - Implement `ClaudeCliErrorDiagnoser`:
-     * Runs `claude --print --output-format json` (non-interactive headless mode) via `System.Diagnostics.Process` with stdin piped from the constructed prompt (do NOT pass huge multi-line error traces as raw CLI arguments to avoid Windows escaping/length limits).
-     * Keep it read-only/safe: disallow tool execution/file edits (e.g., pass `--permission-mode plan` or disallow shell/bash tools if supported by the installed CLI version — verify with `claude --help` first).
-     * Enforce a reasonable timeout (e.g., 45–60 seconds) and kill the process cleanly if it times out.
-     * Parse the outer CLI JSON response (`result` field), strip any markdown code fences if present, and deserialize the inner JSON into `ErrorDiagnosisResult`:
-       {
-         "refinedCategory": "Package/Library | Repo Auth/Access | API/Endpoint (4xx/5xx) | Data/Schema | Cluster/Infra | Code Error | Unknown",
-         "rootCauseSummary": "1-2 line plain-English explanation of what actually broke",
-         "recommendedAction": "Concrete next step for the engineer (distinguish between a package version issue vs. private PyPI/repo auth failure vs. upstream 404/500 API error)",
-         "isPackageVersionIssue": true | false,
-         "packageName": "string or null",
-         "suggestedActionType": "Version Pin/Upgrade | Check Repo Access/Token | Check Upstream Service | Fix Code/Config | Manual Review",
-         "confidence": "High | Medium | Low"
-       }
-     * Add a stub `HttpApiErrorDiagnoser` (not active unless configured) with a clear comment showing where the API key/endpoint will plug in later.
-   - Add `POST /api/pipelines/{jobId}/diagnose-error` accepting:
-     { "runId": "...", "taskName": "...", "category": "...", "errorMessage": "...", "errorTrace": "..." }
-   - Cache the diagnosis by `(jobId, runId)` in memory/DB so repeated clicks don't re-invoke the Claude CLI.
-   - Return a clean inline fallback error if `claude` is not on PATH, times out, or returns unparseable output — no unhandled exceptions.
+1. .NET API — Pull Code Context + Generate Exact Patch:
+   - Extend `POST /api/pipelines/{jobId}/diagnose-error` to:
+     a. Inspect the Databricks error traceback / task definition to extract:
+        * The failing notebook/script path (from the job task's `notebook_task.notebook_path` or `spark_python_task.python_file` via `GET /api/2.1/jobs/get`)
+        * The failing line number(s) from the stack trace (if present)
+        * The current job libraries / cluster init scripts (if it's a Package/Library or Repo Auth error)
+     b. Read the relevant code snippet around the failing line (from the local Databricks repo checkout/path if available in the VDI, or via Databricks Workspace Export API `GET /api/2.0/workspace/export` for notebooks/files).
+     c. Pass the error + traceback + exact code snippet/library config into `ClaudeCliErrorDiagnoser` with a strict JSON output schema:
+        {
+          "refinedCategory": "Package/Library | Repo Auth/Access | API/Endpoint (4xx/5xx) | Data/Schema | Cluster/Infra | Code Error | Unknown",
+          "rootCauseSummary": "1-2 line plain-English explanation",
+          "targetFile": "exact file/notebook path or 'Job Libraries / Cluster Config' (null if unknown)",
+          "lineNumber": "e.g., '42' or '38-45' (null if not line-specific)",
+          "fixType": "CodePatch | LibraryUpdate | ConfigChange | ExternalAccessRequired",
+          "originalSnippet": "exact current line(s) of code/config (null if external access issue)",
+          "suggestedFixSnippet": "exact replacement line(s) or pip/init-script fix",
+          "canAutoApply": true | false,
+          "confidence": "High | Medium | Low"
+        }
+   - Add a second endpoint `POST /api/pipelines/{jobId}/apply-fix` (only for `fixType == "LibraryUpdate"` or safe local file patches when `canAutoApply == true`):
+     * If `LibraryUpdate`: update the job's library spec in Databricks via `jobs/update` (or dry-run return the exact JSON payload if write permissions aren't enabled yet).
+     * Never silently mutate external access/credentials — for `ExternalAccessRequired` (like JFrog 403/repo auth), output the exact `pip` / init-script / config check needed.
+   - Cache by `(jobId, runId)`.
 
-2. Blazor UI (inside the inline error drawer):
-   - Add a "Diagnose with AI" button inside the drawer actions bar (next to "Copy error" / "Copy summary").
-   - When clicked, show an inline loading state ("Analyzing error...") and render a clean "AI Diagnosis" card directly inside the drawer containing:
-     * Refined category badge + Confidence pill (High / Medium / Low)
-     * Root Cause Summary (1–2 lines)
-     * Recommended Action (callout box)
-     * If `isPackageVersionIssue` is true, highlight `packageName` and `suggestedActionType`
-     * A small "Copy AI Summary" button
-   - Keep it completely inline with zero popups, modals, or toasts, matching the existing Humana Evolve theme.
+2. Blazor UI (inside the AI Diagnosis card in the inline error drawer):
+   - Display a compact **"Fix Location"** strip: `Target File` + `Line #` badge (e.g., `evolve_claim_search.py : Line 42`).
+   - Render a clean side-by-side or stacked **Diff View** inside the card:
+     * Red `-` lines: `originalSnippet`
+     * Green `+` lines: `suggestedFixSnippet`
+   - Action buttons:
+     * **`Copy Patch`** (copies the exact suggested fix snippet)
+     * **`Apply Fix & Re-run`** (shown only when `canAutoApply == true`; runs a dry-run preview or calls `/apply-fix` and shows inline status).
+   - Keep the existing `Copy AI summary` button and Humana Evolve styling.
